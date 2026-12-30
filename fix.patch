@@ -1,0 +1,112 @@
+diff --git a/HISTORY.rst b/HISTORY.rst
+index 7a04d1d..47c0a85 100644
+--- a/HISTORY.rst
++++ b/HISTORY.rst
+@@ -3,6 +3,9 @@ Release History
+ 
+ Unreleased Changes
+ ------------------
++* Added a ``to_dataframe()`` method to ``RasterAttributeTable`` to convert
++  raster attribute table metadata to a ``pandas.DataFrame``.
++  https://github.com/natcap/geometamaker/issues/139
+ * Added a ``Dockerfile`` and a GitHub Actions workflow that builds
+   Docker and Apptainer containers for ``geometamaker``. Containers are
+   published to the GitHub container registry for pushes to ``main`` and
+diff --git a/src/geometamaker/models.py b/src/geometamaker/models.py
+index cf0aa49..ac2b850 100644
+--- a/src/geometamaker/models.py
++++ b/src/geometamaker/models.py
+@@ -315,6 +315,20 @@ class RasterAttributeTable(Parent):
+     rows: list[dict]
+     """A list of dicts representing rows in the raster attribute table."""
+ 
++    def to_dataframe(self):
++        """Convert the raster attribute table to a pandas DataFrame.
++
++        Returns:
++            pandas.DataFrame: A DataFrame with one row per raster attribute
++            table row. Columns follow the order of ``columns`` and their
++            dtypes are inferred by pandas.
++
++        """
++        import pandas
++
++        return pandas.DataFrame(
++            self.rows, columns=[column.name for column in self.columns])
++
+     @classmethod
+     def from_gdal(cls, rat):
+         """Create a RasterAttributeTable from a GDAL RAT object."""
+diff --git a/tests/test_geometamaker.py b/tests/test_geometamaker.py
+index e2bcd22..f491492 100644
+--- a/tests/test_geometamaker.py
++++ b/tests/test_geometamaker.py
+@@ -283,6 +283,52 @@ class ResourceAttributeTests(unittest.TestCase):
+         resource_dict = resource._dump_for_write()
+ 
+ 
++class RasterAttributeTableTests(unittest.TestCase):
++    """Tests for RasterAttributeTable."""
++
++    def test_to_dataframe(self):
++        """Test converting a raster attribute table to a DataFrame."""
++        import geometamaker
++
++        table = geometamaker.models.RasterAttributeTable(
++            table_type='Thematic',
++            columns=[
++                geometamaker.models.RATColumnDefn(
++                    name='Value', type='Integer', usage='MinMax'),
++                geometamaker.models.RATColumnDefn(
++                    name='Name', type='String', usage='Name'),
++                geometamaker.models.RATColumnDefn(
++                    name='Area', type='Real', usage='Generic'),
++            ],
++            # Row keys are in a different order than the column definitions.
++            rows=[
++                {'Name': 'forest', 'Area': 1.5, 'Value': 1},
++                {'Name': 'water', 'Area': 2.25, 'Value': 2},
++            ])
++
++        dataframe = table.to_dataframe()
++        self.assertEqual(list(dataframe.columns), ['Value', 'Name', 'Area'])
++        self.assertEqual(dataframe['Value'].tolist(), [1, 2])
++        self.assertEqual(dataframe['Name'].tolist(), ['forest', 'water'])
++        self.assertEqual(dataframe['Area'].tolist(), [1.5, 2.25])
++
++    def test_to_dataframe_empty(self):
++        """Test converting an empty raster attribute table to a DataFrame."""
++        import geometamaker
++
++        table = geometamaker.models.RasterAttributeTable(
++            table_type='Athematic',
++            columns=[
++                geometamaker.models.RATColumnDefn(
++                    name='Value', type='Integer', usage='MinMax'),
++            ],
++            rows=[])
++
++        dataframe = table.to_dataframe()
++        self.assertTrue(dataframe.empty)
++        self.assertEqual(list(dataframe.columns), ['Value'])
++
++
+ class GeometamakerTests(unittest.TestCase):
+     """Tests for geometamaker.geometamaker."""
+ 
+@@ -675,6 +721,15 @@ class GeometamakerTests(unittest.TestCase):
+         else:
+             self.assertEqual(table.columns[2].type, 'Boolean')
+ 
++        dataframe = table.to_dataframe()
++        self.assertEqual(
++            list(dataframe.columns), [value_name, count_name, bool_name])
++        self.assertEqual(len(dataframe), len(values))
++        self.assertEqual(
++            dataframe[value_name].tolist(), [int(v) for v in values])
++        self.assertEqual(
++            dataframe[count_name].tolist(), [int(c) for c in counts])
++
+     def test_describe_raster_with_dbf_rat(self):
+         """Test raster attribute table can be constructed from vat.dbf."""
+         import geometamaker
